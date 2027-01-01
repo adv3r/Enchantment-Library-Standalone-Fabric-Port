@@ -1,7 +1,5 @@
 package dev.sotnah.enchantmentlibrary.component;
 
-import javax.annotation.Nonnull;
-
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 
@@ -21,10 +19,9 @@ import net.minecraft.resources.Identifier;
  * Uses FastUtil primitive maps to eliminate autoboxing during synchronization.
  */
 public record LibraryData(
-                @Nonnull Object2LongMap<Identifier> points,
-                @Nonnull Object2IntMap<Identifier> maxLevels) {
+                Object2LongMap<Identifier> points,
+                Object2IntMap<Identifier> maxLevels) {
 
-        // Suppressed: RecordCodecBuilder and Codec.unboundedMap types lack @Nonnull
         public static final Codec<LibraryData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                         Codec.unboundedMap(Identifier.CODEC, Codec.LONG).fieldOf("points")
                                         .forGetter(d -> d.points),
@@ -71,7 +68,6 @@ public record LibraryData(
                                                 return map;
                                         });
 
-        // Suppressed: StreamCodec.composite() parameters or return type lack @Nonnull
         public static final StreamCodec<ByteBuf, LibraryData> STREAM_CODEC = StreamCodec.composite(
                         POINTS_STREAM_CODEC, LibraryData::points,
                         LEVELS_STREAM_CODEC, LibraryData::maxLevels,

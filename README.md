@@ -1,13 +1,39 @@
-# Enchantment Library Standalone
+# Enchantment Library Standalone – Fabric Port
 
-[![CurseForge Downloads](https://img.shields.io/curseforge/dt/1484546?style=for-the-badge&logo=curseforge&label=Curseforge&color=F16436)](https://www.curseforge.com/minecraft/mc-mods/enchantment-library-standalone)
-[![Modrinth Downloads](https://img.shields.io/modrinth/dt/enchantment-library-standalone?style=for-the-badge&logo=modrinth&label=Modrinth&color=00AF5C)](https://modrinth.com/mod/enchantment-library-standalone)
+Unofficial **Fabric** port for **Minecraft 26.1.2** of
+[Enchantment Library Standalone](https://github.com/Sotnah/Enchantment-Library-Standalone) by Sotnah, which is made for
+NeoForge. The original is available on
+[CurseForge](https://www.curseforge.com/minecraft/mc-mods/enchantment-library-standalone) and
+[Modrinth](https://modrinth.com/mod/enchantment-library-standalone). Please report problems with this port here, not to
+the original author.
+
+## Differences from the original
+
+- Runs on Fabric and uses Forge Config API Port for its config file.
+- Stored points can buy levels up to the enchantment's normal maximum. The original stops at the highest level ever
+  deposited (`levelUnlock`).
+- Tier 3 drops with a diamond pickaxe instead of netherite, and the pickaxe is configurable for every tier.
+- The server sends its settings to players, so the GUI shows the real costs and limits.
+
+---
 
 This mod is a standalone, feature-expanded version of the Enchantment Library block originally from the
 [Apothic Enchanting](https://www.curseforge.com/minecraft/mc-mods/apothic-enchanting?raw=true) mod by
 [Shadows_of_Fire](https://www.curseforge.com/members/shadows_of_fire/projects).
 
 ![Enchantment Library GUI](docs/library_gui.png)
+
+---
+
+# Installation (Fabric 26.1.2)
+
+Requires Java 25, [Fabric Loader](https://fabricmc.net/use/) and these mods, on both the client and the server:
+
+- [Fabric API](https://modrinth.com/mod/fabric-api)
+- [Forge Config API Port](https://modrinth.com/mod/forge-config-api-port)
+
+Settings are stored in `config/enchantmentlibrary-common.toml`. In multiplayer the server's settings apply, and they are
+sent to players when they join.
 
 ---
 
@@ -48,7 +74,7 @@ actively extracting:
 > `XpCost = baseMultiplier * (enchlevel * enchlevel)`
 
 - **Level 1** cost: `40 XP Points` (~4 Levels)
-- **Level 10** cost: `400 XP Points` (~17 Levels)
+- **Level 10** cost: `4,000 XP Points` (~44 Levels)
 - **Level 30** cost: `36,000 XP Points` (~106 Levels)
 
 **Refunds:** If you refund a book back into the library using `Ctrl`, the exact XP cost originally required for those
@@ -65,7 +91,8 @@ glance.
 
 **What you can see:**
 
-1. **Max Learned Level:** The highest level of this enchantment the library has currently recorded.
+1. **Max Level:** The highest level you can extract: the enchantment's normal maximum, or the highest level deposited if
+   that is greater. The library Tier caps both.
 2. **Description:** The explanation of the enchantment (Requires the
    [Enchantment Descriptions](https://www.curseforge.com/minecraft/mc-mods/enchantment-descriptions) mod by
    [DarkhaxDev](https://www.curseforge.com/members/darkhaxdev/projects)).
@@ -95,13 +122,17 @@ expand both your storage capacity and the maximum level of enchantment you are a
 
 ![Tier 3 Recipe](docs/recipe_tier3.png)
 
+### Required Pickaxe
+
+By default, Tier 1 needs an iron pickaxe, Tiers 2 and 3 need a diamond one. **Breaking a library with a weaker tool
+destroys it together with everything stored inside.**
+
 ---
 
 ## Configuration Options
 
 The Enchantment Library Standalone is quite customizable especially for modpack creators. You can edit these values in
-the config file or via UI using a mod like [Configured](https://www.curseforge.com/minecraft/mc-mods/configured) by
-[MrCrayfish](https://www.curseforge.com/members/mrcrayfish/projects).
+`config/enchantmentlibrary-common.toml`.
 
 | Setting                       | Default                        | What It Does (The Why)                                                                                                                     |
 | ----------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -109,7 +140,7 @@ the config file or via UI using a mod like [Configured](https://www.curseforge.c
 | **Base Xp Multiplier**        | `40`                           | The core multiplier used in the quadratic XP cost formula (`baseMultiplier * level^2`). Lower this to make high-level extractions cheaper. |
 | **Enable Disenchant Button**  | `true`                         | Toggles the functionality of the GUI Disenchant feature.                                                                                   |
 | **Keep Inventory**            | `true`                         | If true, breaking the block retains all stored enchantment points inside the dropped item's data components.                               |
-| **Require Silk Touch**        | `false`                        | If true, you must use a Silk Touch tool to successfully trigger `Keep Inventory`. Otherwise, all stored enchantments are lost upon break.  |
+| **Require Silk Touch**        | `false`                        | Only matters when `Keep Inventory` is `false`. If true, a Silk Touch tool still keeps the stored enchantments.                             |
 | **Enchantment Blacklist**     | _(Empty)_                      | A list of enchantments (e.g., `minecraft:mending`) that the library will completely refuse to store.                                       |
 | **Tier 1 Max Level**          | `5`                            | The maximum enchantment level you can extract from a Tier 1 Library.                                                                       |
 | **Tier 2 Max Level**          | `10`                           | The maximum enchantment level you can extract from a Tier 2 Library.                                                                       |
@@ -120,16 +151,39 @@ the config file or via UI using a mod like [Configured](https://www.curseforge.c
 
 ---
 
+### Level Unlock
+
+`levelUnlock` decides which levels stored points can buy. The tier's max level always applies too.
+
+| Value                         | Levels you can extract                                                                   |
+| ----------------------------- | ---------------------------------------------------------------------------------------- |
+| `HIGHEST_DEPOSITED`           | Up to the highest level ever deposited (original behaviour).                             |
+| `ENCHANTMENT_MAX` _(default)_ | Up to the enchantment's normal maximum. Higher only after depositing a book of that level. |
+| `TIER_MAX`                    | Anything up to the tier's max level.                                                     |
+
+### Required Pickaxe Settings
+
+Possible values: `WOOD`, `STONE`, `IRON`, `DIAMOND`, `NETHERITE`.
+
+| Setting                | Default   |
+| ---------------------- | --------- |
+| `tier1RequiredPickaxe` | `IRON`    |
+| `tier2RequiredPickaxe` | `DIAMOND` |
+| `tier3RequiredPickaxe` | `DIAMOND` |
+
+---
+
 ## Frequently Asked Questions (FAQ)
 
 **Q: Is Apothic Enchanting required to run this mod?**  
-A: No. This is a standalone mod and does not require Apothic Enchanting or any other mods.
+A: No. You only need Fabric API and Forge Config API Port.
 
 **Q: Can I store modded enchantments?**  
 A: Yes! Modded enchantments are fully supported unless blacklisted in the config.
 
 **Q: Does breaking the block destroy all my stored enchantments?**  
-A: No. Unless `Keep Inventory` is disabled in the configs.
+A: No, as long as you use a strong enough pickaxe (see [Required Pickaxe](#required-pickaxe)) and `Keep Inventory` is
+enabled in the config.
 
 **Q: Will the Disenchant button give me my original item back?**  
 A: No. Disenchanting destroys the item in the process.

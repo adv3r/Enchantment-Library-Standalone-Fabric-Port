@@ -1,22 +1,25 @@
 package dev.sotnah.enchantmentlibrary.client;
 
-import javax.annotation.Nonnull;
-
-import dev.sotnah.enchantmentlibrary.EnchantmentLibraryMod;
+import dev.sotnah.enchantmentlibrary.Config;
 import dev.sotnah.enchantmentlibrary.ModRegistry;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.IEventBus;
-import net.neoforged.fml.common.Mod;
-import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
+import dev.sotnah.enchantmentlibrary.network.ConfigSyncPayload;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.minecraft.client.gui.screens.MenuScreens;
 
-@Mod(value = EnchantmentLibraryMod.MOD_ID, dist = Dist.CLIENT)
-public class EnchantmentLibraryClient {
+public class EnchantmentLibraryClient implements ClientModInitializer {
 
-    public EnchantmentLibraryClient(@Nonnull IEventBus modBus) {
-        modBus.addListener(this::onRegisterMenuScreens);
-    }
+    @Override
+    public void onInitializeClient() {
+        MenuScreens.register(ModRegistry.LIBRARY_MENU, EnchLibraryScreen::new);
 
-    private void onRegisterMenuScreens(@Nonnull RegisterMenuScreensEvent event) {
-        event.register(ModRegistry.LIBRARY_MENU.get(), EnchLibraryScreen::new);
+        ClientPlayNetworking.registerGlobalReceiver(ConfigSyncPayload.TYPE, (payload, context) -> {
+            // The integrated server shares Config with the client and is already up to date
+            if (!context.client().hasSingleplayerServer()) {
+                Config.setRemoteValues(payload.values());
+            }
+        });
+        ClientPlayConnectionEvents.DISCONNECT.register((listener, client) -> Config.setRemoteValues(null));
     }
 }

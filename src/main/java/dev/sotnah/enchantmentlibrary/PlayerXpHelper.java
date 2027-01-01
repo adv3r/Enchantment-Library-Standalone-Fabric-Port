@@ -51,7 +51,7 @@ public class PlayerXpHelper {
      * could result in a 0 difference for high-level upgrades.
      */
     public static long getCostRaw(int level) {
-        int baseCost = Config.baseXpMultiplier.get();
+        int baseCost = Config.baseXpMultiplier();
         long levelSquared = (long) level * (long) level;
         return (long) baseCost * levelSquared;
     }

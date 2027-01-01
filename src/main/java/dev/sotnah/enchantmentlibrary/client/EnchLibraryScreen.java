@@ -4,15 +4,18 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
-import javax.annotation.Nonnull;
-import javax.annotation.Nullable;
+import org.jspecify.annotations.Nullable;
 
 import dev.sotnah.enchantmentlibrary.Config;
 import dev.sotnah.enchantmentlibrary.PlayerXpHelper;
 import dev.sotnah.enchantmentlibrary.EnchantmentLibraryMod;
 import dev.sotnah.enchantmentlibrary.block.EnchLibraryBlockEntity;
 import dev.sotnah.enchantmentlibrary.block.EnchLibraryMenu;
+import dev.sotnah.enchantmentlibrary.network.EnchSelectionPayload;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.item.v1.EnchantingContext;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
@@ -25,6 +28,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import java.util.Optional;
@@ -70,7 +74,7 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
     private boolean scrolling = false;
     private int startIndex = 0;
 
-    public EnchLibraryScreen(@Nonnull EnchLibraryMenu menu, @Nonnull Inventory inv, @Nonnull Component title) {
+    public EnchLibraryScreen(EnchLibraryMenu menu, Inventory inv, Component title) {
         super(menu, inv, title, 176, 230);
         this.inventoryLabelY = this.imageHeight - 94;
         menu.setNotifier(this::containerChanged);
@@ -108,7 +112,6 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
         pose.popMatrix();
     }
 
-    // Suppressed: vanilla EditBox, font, Component factories lack @Nonnull
     @Override
     protected void init() {
         super.init();
@@ -171,10 +174,7 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
     }
 
     @Override
-    // Suppressed: vanilla TEXTURE Identifier and GuiGraphics.blit lack
-    // @Nonnull
-    @SuppressWarnings("null")
-    public void extractContents(@Nonnull net.minecraft.client.gui.GuiGraphicsExtractor gfx, int mouseX, int mouseY,
+    public void extractContents(net.minecraft.client.gui.GuiGraphicsExtractor gfx, int mouseX, int mouseY,
             float partialTick) {
         // CRITICAL: super call renders all slots and items (player inventory, hotbar,
         // etc.)
@@ -207,9 +207,7 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
         }
     }
 
-    // Suppressed: vanilla TEXTURE Identifier, Enchantment.getFullname, Font
-    // and Component lack @Nonnull
-    private void renderEntry(@Nonnull net.minecraft.client.gui.GuiGraphicsExtractor gfx, @Nonnull LibrarySlot slot,
+    private void renderEntry(net.minecraft.client.gui.GuiGraphicsExtractor gfx, LibrarySlot slot,
             int x, int y, int mouseX,
             int mouseY) {
         LibrarySlot hovered = this.getHoveredSlot(mouseX, mouseY);
@@ -243,10 +241,6 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
         }
     }
 
-    // Suppressed: vanilla handleCustomTooltips, Enchantment.getFullname, Component,
-    // font
-    // lack @Nonnull
-    @SuppressWarnings("null")
     protected void handleCustomTooltips(net.minecraft.client.gui.GuiGraphicsExtractor gfx, int mouseX,
             int mouseY) {
 
@@ -263,7 +257,7 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
                 tooltip.add(Component.translatable("tooltip.enchlib.shift_info").withStyle(ChatFormatting.GRAY));
             }
 
-            boolean requireXp2 = Config.requireXpForExtraction.get();
+            boolean requireXp2 = Config.requireXpForExtraction();
             boolean isCreative2 = this.minecraft != null && this.minecraft.player != null
                     && this.minecraft.player.isCreative();
             if (requireXp2 && !isCreative2) {
@@ -297,7 +291,7 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
         if (isOverDisenchantButton(mouseX, mouseY)) {
             List<Component> tooltip = new ArrayList<>();
             tooltip.add(Component.translatable("tooltip.enchlib.disenchant"));
-            boolean disenchantEnabled = Config.enableDisenchantButton.get();
+            boolean disenchantEnabled = Config.enableDisenchantButton();
             if (!disenchantEnabled) {
                 tooltip.add(Component.literal("§c§lDisabled from config."));
             }
@@ -329,7 +323,7 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
                     .append(levelComponent(hovered.maxLevel).withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD));
             tooltip.add(styledTitle);
 
-            if (net.neoforged.fml.ModList.get().isLoaded("enchdesc")) {
+            if (FabricLoader.getInstance().isModLoaded("enchdesc")) {
                 hovered.ench.unwrapKey().ifPresent(key -> {
                     Identifier loc = key.identifier();
                     String descKey = "enchantment." + loc.getNamespace() + "." + loc.getPath() + ".desc";
@@ -358,7 +352,7 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
 
             boolean ctrl = hasControlDownA();
             boolean shift = hasShiftDownA();
-            boolean requireXp = Config.requireXpForExtraction.get();
+            boolean requireXp = Config.requireXpForExtraction();
             boolean isCreative = this.minecraft != null && this.minecraft.player != null
                     && this.minecraft.player.isCreative();
             int playerXp = (this.minecraft != null && this.minecraft.player != null)
@@ -513,7 +507,7 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
 
     private boolean handleDisenchantButtonClick(double mouseX, double mouseY) {
         if (isOverDisenchantButton(mouseX, mouseY)) {
-            if (!dev.sotnah.enchantmentlibrary.Config.enableDisenchantButton.get()) {
+            if (!dev.sotnah.enchantmentlibrary.Config.enableDisenchantButton()) {
                 return true;
             }
             if (this.minecraft != null && this.minecraft.gameMode != null) {
@@ -549,10 +543,7 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
                 libSlot.ench.unwrapKey().ifPresent(key -> {
                     boolean shift = hasShiftDownA();
                     boolean ctrl = hasControlDownA();
-                    this.minecraft.getConnection()
-                            .send(new net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket(
-                                    new dev.sotnah.enchantmentlibrary.network.EnchSelectionPayload(key.identifier(),
-                                            shift, ctrl)));
+                    ClientPlayNetworking.send(new EnchSelectionPayload(key.identifier(), shift, ctrl));
                 });
                 if (this.minecraft.getSoundManager() != null) {
                     this.minecraft.getSoundManager().play(
@@ -606,7 +597,6 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
 
     // ── Data Refresh ───────────────────────────────────────────────────────────
 
-    // Suppressed: vanilla Enchantment, registry, and filter accessors lack @Nonnull
     private void containerChanged() {
         this.data.clear();
 
@@ -623,7 +613,8 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
                 continue;
 
             // Item filter
-            if (!filterItem.isEmpty() && !filterItem.supportsEnchantment(ench))
+            if (!filterItem.isEmpty() && !filterItem.is(Items.ENCHANTED_BOOK)
+                    && !filterItem.canBeEnchantedWith(ench, EnchantingContext.ACCEPTABLE))
                 continue;
 
             int maxLvl = this.menu.getMaxLevel(ench);
@@ -682,8 +673,6 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
      * Converts a positive integer to Roman numeral string.
      * Returns plain decimal string for values beyond 10000.
      */
-    @Nonnull
-    @SuppressWarnings("null")
     private static String toRoman(int number) {
         if (number <= 0 || number > 10_000)
             return String.valueOf(number);

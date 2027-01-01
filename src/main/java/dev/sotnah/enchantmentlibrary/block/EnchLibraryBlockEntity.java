@@ -3,9 +3,10 @@ package dev.sotnah.enchantmentlibrary.block;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-import javax.annotation.Nonnull;
+import org.jspecify.annotations.Nullable;
 
 import dev.sotnah.enchantmentlibrary.Config;
+import dev.sotnah.enchantmentlibrary.LevelUnlock;
 import dev.sotnah.enchantmentlibrary.LibraryConstants;
 import dev.sotnah.enchantmentlibrary.ModRegistry;
 import dev.sotnah.enchantmentlibrary.component.LibraryData;
@@ -15,6 +16,12 @@ import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
+import net.fabricmc.fabric.api.transfer.v1.item.ItemVariant;
+import net.fabricmc.fabric.api.transfer.v1.storage.Storage;
+import net.fabricmc.fabric.api.transfer.v1.storage.StoragePreconditions;
+import net.fabricmc.fabric.api.transfer.v1.storage.base.InsertionOnlyStorage;
+import net.fabricmc.fabric.api.transfer.v1.transaction.TransactionContext;
+import net.fabricmc.fabric.api.transfer.v1.transaction.base.SnapshotParticipant;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
@@ -35,8 +42,6 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
-import net.neoforged.neoforge.transfer.ResourceHandler;
-import net.neoforged.neoforge.transfer.item.ItemResource;
 
 public abstract class EnchLibraryBlockEntity extends BlockEntity {
 
@@ -56,23 +61,7 @@ public abstract class EnchLibraryBlockEntity extends BlockEntity {
     protected final Object2LongMap<Holder<Enchantment>> points = new Object2LongOpenHashMap<>();
     protected final Object2IntMap<Holder<Enchantment>> maxLevels = new Object2IntOpenHashMap<>();
     protected final Set<EnchLibraryMenu> activeMenus = ConcurrentHashMap.newKeySet();
-    protected final ResourceHandler<ItemResource> itemHandler = new EnchLibItemHandler();
-
-    protected final net.neoforged.neoforge.transfer.transaction.SnapshotJournal<StateSnapshot> journal = new net.neoforged.neoforge.transfer.transaction.SnapshotJournal<StateSnapshot>() {
-        @Override
-        protected StateSnapshot createSnapshot() {
-            return new StateSnapshot(new Object2LongOpenHashMap<>(points), new Object2IntOpenHashMap<>(maxLevels));
-        }
-
-        @Override
-        protected void revertToSnapshot(StateSnapshot snapshot) {
-            points.clear();
-            points.putAll(snapshot.points);
-            maxLevels.clear();
-            maxLevels.putAll(snapshot.maxLevels);
-            markUpdated();
-        }
-    };
+    private final Storage<ItemVariant> itemStorage = new BookStorage();
 
     private record StateSnapshot(Object2LongMap<Holder<Enchantment>> points,
             Object2IntMap<Holder<Enchantment>> maxLevels) {
@@ -81,7 +70,7 @@ public abstract class EnchLibraryBlockEntity extends BlockEntity {
     protected final Tier tier;
     private int lastAppliedConfigEpoch = Integer.MIN_VALUE;
 
-    protected EnchLibraryBlockEntity(@Nonnull BlockEntityType<?> type, @Nonnull BlockPos pos, @Nonnull BlockState state,
+    protected EnchLibraryBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state,
             Tier tier) {
         super(type, pos, state);
         this.tier = tier;
@@ -93,31 +82,10 @@ public abstract class EnchLibraryBlockEntity extends BlockEntity {
      * Deposits all enchantments from an enchanted book into this library, consuming
      * the book.
      */
-    // Suppressed: vanilla Items constants lack @Nonnull; Items.ENCHANTED_BOOK is
-    // never null at runtime
-    public void depositBook(@Nonnull ItemStack book) {
-        this.ensureConfigApplied();
+    public void depositBook(ItemStack book) {
         if (!book.is(Items.ENCHANTED_BOOK))
             return;
-
-        ItemEnchantments enchantments = EnchantmentHelper.getEnchantmentsForCrafting(book);
-        for (Object2IntMap.Entry<Holder<Enchantment>> entry : enchantments.entrySet()) {
-            Holder<Enchantment> ench = entry.getKey();
-            if (Config.isBlacklisted(ench)) {
-                continue;
-            }
-            int bookLevel = entry.getIntValue();
-
-            long currentPoints = this.points.getLong(ench);
-            long added = levelToPoints(bookLevel);
-            long newPoints = currentPoints + added;
-            if (newPoints < 0L)
-                newPoints = this.getMaxPoints(); // overflow guard
-            this.points.put(ench, Math.min(this.getMaxPoints(), newPoints));
-
-            int currentMax = this.maxLevels.getInt(ench);
-            this.maxLevels.put(ench, Math.min(this.getMaxLevel(), Math.max(currentMax, bookLevel)));
-        }
+        this.storeEnchantments(book, 1L);
         this.markUpdated();
     }
 
@@ -127,19 +95,20 @@ public abstract class EnchLibraryBlockEntity extends BlockEntity {
      * The caller is responsible for consuming/clearing the item; this method only
      * updates the library's points and max-level tracking.
      */
-    public void depositEnchantsFromItem(@Nonnull ItemStack stack) {
+    public void depositEnchantsFromItem(ItemStack stack) {
+        if (stack.isEmpty() || EnchantmentHelper.getEnchantmentsForCrafting(stack).isEmpty())
+            return;
+        this.storeEnchantments(stack, stack.getCount());
+        this.markUpdated();
+    }
+
+    /**
+     * Adds the points of an item's enchantments without notifying anyone, so it can
+     * run inside a transfer transaction that may still be rolled back.
+     */
+    private void storeEnchantments(ItemStack stack, long count) {
         this.ensureConfigApplied();
-        if (stack.isEmpty())
-            return;
-
         ItemEnchantments enchantments = EnchantmentHelper.getEnchantmentsForCrafting(stack);
-        if (enchantments.isEmpty())
-            return;
-
-        long count = stack.getCount();
-        if (count <= 0L)
-            return;
-
         for (Object2IntMap.Entry<Holder<Enchantment>> entry : enchantments.entrySet()) {
             Holder<Enchantment> ench = entry.getKey();
             if (Config.isBlacklisted(ench)) {
@@ -147,9 +116,7 @@ public abstract class EnchLibraryBlockEntity extends BlockEntity {
             }
             int enchLevel = entry.getIntValue();
 
-            long currentPoints = this.points.getLong(ench);
-            long added = levelToPoints(enchLevel) * count;
-            long newPoints = currentPoints + added;
+            long newPoints = this.points.getLong(ench) + levelToPoints(enchLevel) * count;
             if (newPoints < 0L)
                 newPoints = this.getMaxPoints(); // overflow guard
             this.points.put(ench, Math.min(this.getMaxPoints(), newPoints));
@@ -157,8 +124,6 @@ public abstract class EnchLibraryBlockEntity extends BlockEntity {
             int currentMax = this.maxLevels.getInt(ench);
             this.maxLevels.put(ench, Math.min(this.getMaxLevel(), Math.max(currentMax, enchLevel)));
         }
-
-        this.markUpdated();
     }
 
     /**
@@ -169,7 +134,7 @@ public abstract class EnchLibraryBlockEntity extends BlockEntity {
      * @param stack       the target item stack
      * @param targetLevel the exact enchantment level to extract
      */
-    public boolean extractEnchant(@Nonnull Holder<Enchantment> ench, @Nonnull ItemStack stack, int targetLevel) {
+    public boolean extractEnchant(Holder<Enchantment> ench, ItemStack stack, int targetLevel) {
         this.ensureConfigApplied();
         int currentLevel = EnchantmentHelper.getEnchantmentsForCrafting(stack).getLevel(ench);
 
@@ -194,16 +159,16 @@ public abstract class EnchLibraryBlockEntity extends BlockEntity {
     }
 
     /**
-     * @return true if the library has enough points and the enchantment has been
-     *         seen at the target level.
+     * @return true if the library has enough points and the target level is
+     *         unlocked, see {@link #getUnlockedLevel}.
      */
-    public boolean canExtract(@Nonnull Holder<Enchantment> ench, int targetLevel, int currentLevel) {
+    public boolean canExtract(Holder<Enchantment> ench, int targetLevel, int currentLevel) {
         this.ensureConfigApplied();
         if (Config.isBlacklisted(ench))
             return false;
         if (targetLevel <= currentLevel)
             return false;
-        if (this.maxLevels.getInt(ench) < targetLevel)
+        if (this.getUnlockedLevel(ench) < targetLevel)
             return false;
         long cost = levelToPoints(targetLevel) - levelToPoints(currentLevel);
         return this.points.getLong(ench) >= cost;
@@ -212,8 +177,7 @@ public abstract class EnchLibraryBlockEntity extends BlockEntity {
     /**
      * Refunds an enchantment level (or points) from an item back into the library.
      */
-    // Suppressed: vanilla ItemEnchantments.Mutable.toImmutable() lacks @Nonnull
-    public void refundEnchant(@Nonnull Holder<Enchantment> ench, @Nonnull ItemStack stack, boolean all) {
+    public void refundEnchant(Holder<Enchantment> ench, ItemStack stack, boolean all) {
         this.ensureConfigApplied();
         if (Config.isBlacklisted(ench)) {
             return;
@@ -262,17 +226,15 @@ public abstract class EnchLibraryBlockEntity extends BlockEntity {
     // ── Data Component Conversion ──────────────────────────────────────────────
 
     @Override
-    @SuppressWarnings("null")
-    protected void collectImplicitComponents(@Nonnull DataComponentMap.Builder components) {
+    protected void collectImplicitComponents(DataComponentMap.Builder components) {
         super.collectImplicitComponents(components);
-        components.set(ModRegistry.LIBRARY_DATA.get(), this.toLibraryData());
+        components.set(ModRegistry.LIBRARY_DATA, this.toLibraryData());
     }
 
     /**
      * Converts runtime holder-keyed maps to a serializable {@link LibraryData} for
      * item persistence.
      */
-    @Nonnull
     public LibraryData toLibraryData() {
         Object2LongMap<Identifier> pts = new Object2LongOpenHashMap<>();
         for (Object2LongMap.Entry<Holder<Enchantment>> e : this.points.object2LongEntrySet()) {
@@ -289,9 +251,7 @@ public abstract class EnchLibraryBlockEntity extends BlockEntity {
      * Loads a {@link LibraryData} component from an item into this block entity's
      * runtime maps.
      */
-    // Suppressed: vanilla ResourceKey/Identifier factory methods lack
-    // @Nonnull; outputs are guaranteed non-null
-    public void loadLibraryData(@Nonnull LibraryData data, @Nonnull RegistryLookup<Enchantment> lookup) {
+    public void loadLibraryData(LibraryData data, RegistryLookup<Enchantment> lookup) {
         this.points.clear();
         this.maxLevels.clear();
         data.points().forEach((loc, val) -> lookup.get(ResourceKey.create(Registries.ENCHANTMENT, loc))
@@ -304,14 +264,13 @@ public abstract class EnchLibraryBlockEntity extends BlockEntity {
     // ── BlockEntity NBT (world save/load) ──────────────────────────────────────
 
     @Override
-    @SuppressWarnings("null")
     protected void saveAdditional(ValueOutput output) {
         super.saveAdditional(output);
         writeEnchData(output);
     }
 
     @Override
-    @SuppressWarnings({ "null", "deprecation" })
+    @SuppressWarnings("deprecation")
     protected void loadAdditional(ValueInput input) {
         super.loadAdditional(input);
         readEnchData(input, input.lookup().lookupOrThrow(Registries.ENCHANTMENT));
@@ -319,25 +278,20 @@ public abstract class EnchLibraryBlockEntity extends BlockEntity {
     }
 
     @Override
-    @javax.annotation.Nullable
-    public net.minecraft.network.protocol.Packet<net.minecraft.network.protocol.game.ClientGamePacketListener> getUpdatePacket() {
+    public net.minecraft.network.protocol.@Nullable Packet<net.minecraft.network.protocol.game.ClientGamePacketListener> getUpdatePacket() {
         return ClientboundBlockEntityDataPacket.create(this);
     }
 
     @Override
-    @Nonnull
-    @SuppressWarnings("null")
-    public net.minecraft.nbt.CompoundTag getUpdateTag(@Nonnull HolderLookup.Provider registries) {
+    public net.minecraft.nbt.CompoundTag getUpdateTag(HolderLookup.Provider registries) {
         return this.saveCustomOnly(registries);
     }
 
-    private void writeEnchData(@Nonnull ValueOutput output) {
+    private void writeEnchData(ValueOutput output) {
         output.store("library_data", LibraryData.CODEC, this.toLibraryData());
     }
 
-    // Suppressed: ResourceKey.create and Identifier.tryParse lack @Nonnull
-    @SuppressWarnings("null")
-    private void readEnchData(@Nonnull ValueInput input, @Nonnull RegistryLookup<Enchantment> lookup) {
+    private void readEnchData(ValueInput input, RegistryLookup<Enchantment> lookup) {
         input.read("library_data", LibraryData.CODEC).ifPresent(data -> this.loadLibraryData(data, lookup));
     }
 
@@ -392,8 +346,6 @@ public abstract class EnchLibraryBlockEntity extends BlockEntity {
 
     // ── Helpers ────────────────────────────────────────────────────────────────
 
-    // Suppressed: vanilla Level.sendBlockUpdated, BlockState, Block.UPDATE_CLIENTS
-    // lack @Nonnull
     private void syncToClient() {
         if (this.level != null && !this.level.isClientSide()) {
             this.level.sendBlockUpdated(this.worldPosition, this.getBlockState(), this.getBlockState(),
@@ -421,21 +373,27 @@ public abstract class EnchLibraryBlockEntity extends BlockEntity {
     }
 
     // ── Accessors ──────────────────────────────────────────────────────────────
-
-    @Nonnull
-    // Suppressed: vanilla Object2LongMap (fastutil) return type lacks @Nonnull
-    @SuppressWarnings("null")
     public Object2LongMap<Holder<Enchantment>> getPoints() {
         this.ensureConfigApplied();
         return Object2LongMaps.unmodifiable(this.points);
     }
-
-    @Nonnull
-    // Suppressed: vanilla Object2IntMap (fastutil) return type lacks @Nonnull
-    @SuppressWarnings("null")
     public Object2IntMap<Holder<Enchantment>> getMaxLevels() {
         this.ensureConfigApplied();
         return Object2IntMaps.unmodifiable(this.maxLevels);
+    }
+
+    /**
+     * Highest level that stored points may buy, depending on the configured
+     * {@link LevelUnlock}. The tier always caps it.
+     */
+    public int getUnlockedLevel(Holder<Enchantment> ench) {
+        this.ensureConfigApplied();
+        int deposited = this.maxLevels.getInt(ench);
+        return switch (Config.levelUnlock()) {
+            case HIGHEST_DEPOSITED -> deposited;
+            case ENCHANTMENT_MAX -> Math.min(this.getMaxLevel(), Math.max(ench.value().getMaxLevel(), deposited));
+            case TIER_MAX -> this.getMaxLevel();
+        };
     }
 
     public int getMaxLevel() {
@@ -445,85 +403,59 @@ public abstract class EnchLibraryBlockEntity extends BlockEntity {
     public long getMaxPoints() {
         return Config.getTierLimits(this.tier).maxPoints();
     }
-
-    @Nonnull
-    @SuppressWarnings("null")
-    public ResourceHandler<ItemResource> getItemHandler() {
-        return this.itemHandler;
+    public Storage<ItemVariant> getItemStorage() {
+        return this.itemStorage;
     }
 
-    // ── ResourceHandler (hopper support) ──────────────────────────────────────
+    // ── Item storage (hopper and pipe support) ─────────────────────────────────
 
-    private class EnchLibItemHandler implements ResourceHandler<ItemResource> {
+    /** Accepts enchanted books and never gives anything back. */
+    private class BookStorage extends SnapshotParticipant<StateSnapshot> implements InsertionOnlyStorage<ItemVariant> {
         @Override
-        public int size() {
-            return 1;
-        }
-
-        @Override
-        public ItemResource getResource(int slot) {
-            return ItemResource.of(net.minecraft.world.item.ItemStack.EMPTY);
-        }
-
-        @Override
-        public long getAmountAsLong(int slot) {
-            return 0;
-        }
-
-        @Override
-        public long getCapacityAsLong(int slot, ItemResource resource) {
-            return 1;
-        }
-
-        @Override
-        public boolean isValid(int slot, ItemResource resource) {
-            return resource.getItem() == Items.ENCHANTED_BOOK;
-        }
-
-        @Override
-        @SuppressWarnings("null")
-        public int insert(int slot, ItemResource resource, int amount,
-                net.neoforged.neoforge.transfer.transaction.TransactionContext tx) {
-            if (slot != 0 || amount <= 0 || resource.getItem() != Items.ENCHANTED_BOOK) {
+        public long insert(ItemVariant resource, long maxAmount, TransactionContext transaction) {
+            StoragePreconditions.notBlankNotNegative(resource, maxAmount);
+            if (maxAmount < 1 || !resource.isOf(Items.ENCHANTED_BOOK)) {
                 return 0;
             }
-            journal.updateSnapshots(tx);
-            ItemStack toDeposit = resource.toStack(1);
-            EnchLibraryBlockEntity.this.depositBook(toDeposit);
+            this.updateSnapshots(transaction);
+            EnchLibraryBlockEntity.this.storeEnchantments(resource.toStack(), 1L);
             return 1;
         }
 
         @Override
-        public int extract(int slot, ItemResource resource, int amount,
-                net.neoforged.neoforge.transfer.transaction.TransactionContext tx) {
-            return 0;
+        protected StateSnapshot createSnapshot() {
+            return new StateSnapshot(new Object2LongOpenHashMap<>(points), new Object2IntOpenHashMap<>(maxLevels));
+        }
+
+        @Override
+        protected void readSnapshot(StateSnapshot snapshot) {
+            points.clear();
+            points.putAll(snapshot.points);
+            maxLevels.clear();
+            maxLevels.putAll(snapshot.maxLevels);
+        }
+
+        @Override
+        protected void onFinalCommit() {
+            EnchLibraryBlockEntity.this.markUpdated();
         }
     }
 
     public static class Tier1Tile extends EnchLibraryBlockEntity {
-        // Suppressed: ModRegistry.BLOCK_ENTITY_TIER1.get() (DeferredHolder) lacks
-        // @Nonnull
-        @SuppressWarnings("null")
-        public Tier1Tile(@Nonnull BlockPos pos, @Nonnull BlockState state) {
-            super(ModRegistry.BLOCK_ENTITY_TIER1.get(), pos, state, Tier.TIER1);
+        public Tier1Tile(BlockPos pos, BlockState state) {
+            super(ModRegistry.BLOCK_ENTITY_TIER1, pos, state, Tier.TIER1);
         }
     }
 
     public static class Tier2Tile extends EnchLibraryBlockEntity {
-        // Suppressed: ModRegistry.BLOCK_ENTITY_TIER2.get() (DeferredHolder) lacks
-        // @Nonnull
-        @SuppressWarnings("null")
-        public Tier2Tile(@Nonnull BlockPos pos, @Nonnull BlockState state) {
-            super(ModRegistry.BLOCK_ENTITY_TIER2.get(), pos, state, Tier.TIER2);
+        public Tier2Tile(BlockPos pos, BlockState state) {
+            super(ModRegistry.BLOCK_ENTITY_TIER2, pos, state, Tier.TIER2);
         }
     }
 
     public static class Tier3Tile extends EnchLibraryBlockEntity {
-        // Suppressed: ModRegistry.BLOCK_ENTITY_TIER3.get() (DeferredHolder) lacks
-        // @Nonnull
-        @SuppressWarnings("null")
-        public Tier3Tile(@Nonnull BlockPos pos, @Nonnull BlockState state) {
-            super(ModRegistry.BLOCK_ENTITY_TIER3.get(), pos, state, Tier.TIER3);
+        public Tier3Tile(BlockPos pos, BlockState state) {
+            super(ModRegistry.BLOCK_ENTITY_TIER3, pos, state, Tier.TIER3);
         }
     }
 }

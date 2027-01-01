@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "enchantmentlibrary-gametest",
+  "version": "1.0.0",
+  "name": "Enchantment Library game tests",
+  "environment": "*",
+  "entrypoints": {
+    "fabric-gametest": ["dev.sotnah.enchantmentlibrary.test.LibraryGameTest"],
+    "fabric-client-gametest": ["dev.sotnah.enchantmentlibrary.test.LibraryClientGameTest"]
+  }
+}

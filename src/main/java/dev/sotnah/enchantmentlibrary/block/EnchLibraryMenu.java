@@ -1,7 +1,6 @@
 package dev.sotnah.enchantmentlibrary.block;
 
-import javax.annotation.Nonnull;
-import javax.annotation.Nullable;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import org.slf4j.Logger;
@@ -13,7 +12,6 @@ import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.SimpleContainer;
@@ -53,9 +51,9 @@ public class EnchLibraryMenu extends AbstractContainerMenu {
     private Runnable notifier;
     private ItemStack activeOutputBook = ItemStack.EMPTY;
 
-    // Server-side constructor
-    public EnchLibraryMenu(int containerId, @Nonnull Inventory playerInv, @Nonnull BlockPos pos) {
-        super(ModRegistry.LIBRARY_MENU.get(), containerId);
+    // Used by both sides; the client receives the position when the menu opens
+    public EnchLibraryMenu(int containerId, Inventory playerInv, BlockPos pos) {
+        super(ModRegistry.LIBRARY_MENU, containerId);
         this.level = playerInv.player.level();
         this.player = playerInv.player;
         this.blockPos = pos;
@@ -73,17 +71,7 @@ public class EnchLibraryMenu extends AbstractContainerMenu {
         initSlots(playerInv);
     }
 
-    // Client-side constructor (from network)
-    // Suppressed: vanilla FriendlyByteBuf.readBlockPos() lacks @Nonnull
-    @SuppressWarnings("null")
-    public EnchLibraryMenu(int containerId, @Nonnull Inventory playerInv, @Nullable FriendlyByteBuf buf) {
-        this(containerId, playerInv, buf != null ? buf.readBlockPos() : BlockPos.ZERO);
-    }
-
-    // Suppressed: vanilla Slot/Container constructors and
-    // FriendlyByteBuf.readBlockPos() lack @Nonnull
-    @SuppressWarnings("null")
-    private void initSlots(@Nonnull Inventory inv) {
+    private void initSlots(Inventory inv) {
         EnchLibraryMenu self = this;
 
         // Slot 0: Enchanted Book input (auto-deposit on insert)
@@ -91,7 +79,7 @@ public class EnchLibraryMenu extends AbstractContainerMenu {
             private boolean depositing = false;
 
             @Override
-            public boolean mayPlace(@Nonnull ItemStack stack) {
+            public boolean mayPlace(ItemStack stack) {
                 return stack.is(Items.ENCHANTED_BOOK);
             }
 
@@ -128,7 +116,7 @@ public class EnchLibraryMenu extends AbstractContainerMenu {
         // maxStack=1)
         this.addSlot(new Slot(this.ioInv, OUTPUT_SLOT, 143, 92) {
             @Override
-            public boolean mayPlace(@Nonnull ItemStack stack) {
+            public boolean mayPlace(ItemStack stack) {
                 return false;
             }
 
@@ -167,10 +155,7 @@ public class EnchLibraryMenu extends AbstractContainerMenu {
     }
 
     @Override
-    // Suppressed: vanilla SimpleContainer passed to clearContainer lacks @Nonnull
-    // on Container param
-    @SuppressWarnings("null")
-    public void removed(@Nonnull Player player) {
+    public void removed(Player player) {
         super.removed(player);
         if (this.tile != null) {
             this.tile.activeMenus.remove(this);
@@ -179,8 +164,7 @@ public class EnchLibraryMenu extends AbstractContainerMenu {
     }
 
     @Override
-    @SuppressWarnings("null")
-    public boolean stillValid(@Nonnull Player player) {
+    public boolean stillValid(Player player) {
         if (player.isSpectator())
             return false;
         if (this.tile != null && this.tile.isRemoved())
@@ -193,8 +177,7 @@ public class EnchLibraryMenu extends AbstractContainerMenu {
     // ── Button Click Handling ──────────────────────────────────────────────────
 
     @Override
-    @SuppressWarnings("null")
-    public boolean clickMenuButton(@Nonnull Player player, int id) {
+    public boolean clickMenuButton(Player player, int id) {
         if (this.tile == null || !this.stillValid(player))
             return false;
 
@@ -205,7 +188,7 @@ public class EnchLibraryMenu extends AbstractContainerMenu {
             ItemStack outputSlotItem = this.ioInv.getItem(OUTPUT_SLOT);
             if (!outputSlotItem.isEmpty() && outputSlotItem.is(Items.ENCHANTED_BOOK)
                     && outputSlotItem == this.activeOutputBook) {
-                if (Config.requireXpForExtraction.get() && !player.isCreative()) {
+                if (Config.requireXpForExtraction() && !player.isCreative()) {
                     long totalRefundRaw = 0;
                     net.minecraft.world.item.enchantment.ItemEnchantments enchantments = EnchantmentHelper
                             .getEnchantmentsForCrafting(outputSlotItem);
@@ -230,7 +213,7 @@ public class EnchLibraryMenu extends AbstractContainerMenu {
         // Disenchant button (-2)
 
         if (id == DISENCHANT_ID) {
-            if (!Config.enableDisenchantButton.get())
+            if (!Config.enableDisenchantButton())
                 return false;
             ItemStack filterItem = this.ioInv.getItem(FILTER_SLOT);
             if (filterItem.isEmpty() || filterItem.is(Items.ENCHANTED_BOOK))
@@ -269,7 +252,6 @@ public class EnchLibraryMenu extends AbstractContainerMenu {
      * Handler for the new custom networking packet. Resolves the identifier
      * to a stable Holder and processes the action.
      */
-    @SuppressWarnings("null")
     public void handleEnchantmentSelection(net.minecraft.resources.Identifier loc, boolean shift, boolean ctrl) {
         if (this.tile == null || !this.stillValid(this.player))
             return;
@@ -283,11 +265,11 @@ public class EnchLibraryMenu extends AbstractContainerMenu {
      * Execution is limited to the logical server to prevent client-side desyncs or
      * exploits.
      */
-    private boolean processEnchantmentAction(@Nonnull Holder.Reference<Enchantment> ench, boolean shift, boolean ctrl) {
+    private boolean processEnchantmentAction(Holder.Reference<Enchantment> ench, boolean shift, boolean ctrl) {
         if (this.tile == null || this.level.isClientSide())
             return false;
 
-        boolean requireXp = Config.requireXpForExtraction.get();
+        boolean requireXp = Config.requireXpForExtraction();
         boolean isCreative = this.player.isCreative();
         int currentTotalXp = dev.sotnah.enchantmentlibrary.PlayerXpHelper.getPlayerTotalXp(this.player);
         ItemStack output = this.ioInv.getItem(OUTPUT_SLOT);
@@ -381,11 +363,7 @@ public class EnchLibraryMenu extends AbstractContainerMenu {
     // ── Shift-Click (Quick Move) ───────────────────────────────────────────────
 
     @Override
-    @Nonnull
-    // Suppressed: vanilla Slot.getItem(), slots list, moveItemStackTo return values
-    // lack @Nonnull
-    @SuppressWarnings("null")
-    public ItemStack quickMoveStack(@Nonnull Player player, int index) {
+    public ItemStack quickMoveStack(Player player, int index) {
         Slot slot = this.slots.get(index);
         if (slot == null || !slot.hasItem())
             return ItemStack.EMPTY;
@@ -436,9 +414,6 @@ public class EnchLibraryMenu extends AbstractContainerMenu {
      * Returns true if this menu is stale (player disconnected or moved away).
      * Used by the block entity to prune leaked menu references.
      */
-    // Suppressed: this.player is always initialized from playerInv.player
-    // (guaranteed non-null) but the field lacks @Nonnull annotation
-    @SuppressWarnings("null")
     boolean isStale() {
         return !this.stillValid(this.player);
     }
@@ -462,8 +437,8 @@ public class EnchLibraryMenu extends AbstractContainerMenu {
                 .toList();
     }
 
-    public int getMaxLevel(@Nonnull Holder<Enchantment> ench) {
-        return this.tile != null ? this.tile.getMaxLevels().getInt(ench) : 0;
+    public int getMaxLevel(Holder<Enchantment> ench) {
+        return this.tile != null ? this.tile.getUnlockedLevel(ench) : 0;
     }
 
     public long getPointCap() {

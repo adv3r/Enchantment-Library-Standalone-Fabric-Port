@@ -1,11 +1,23 @@
 package dev.sotnah.enchantmentlibrary;
 
-import javax.annotation.Nonnull;
+import java.util.function.Supplier;
+
+import com.mojang.serialization.MapCodec;
 
 import dev.sotnah.enchantmentlibrary.block.EnchLibraryBlock;
 import dev.sotnah.enchantmentlibrary.block.EnchLibraryBlockEntity;
 import dev.sotnah.enchantmentlibrary.block.EnchLibraryMenu;
+import dev.sotnah.enchantmentlibrary.block.LibraryBlockItem;
 import dev.sotnah.enchantmentlibrary.component.LibraryData;
+import dev.sotnah.enchantmentlibrary.loot.PreserveLibraryDataCondition;
+import net.fabricmc.fabric.api.creativetab.v1.FabricCreativeModeTab;
+import net.fabricmc.fabric.api.menu.v1.ExtendedMenuType;
+import net.fabricmc.fabric.api.object.builder.v1.block.entity.FabricBlockEntityTypeBuilder;
+import net.fabricmc.fabric.api.transfer.v1.item.ItemStorage;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Registry;
+import net.minecraft.core.component.DataComponentType;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
@@ -15,184 +27,101 @@ import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntityType;
-import net.neoforged.bus.api.IEventBus;
-import net.neoforged.neoforge.common.extensions.IMenuTypeExtension;
-import net.neoforged.neoforge.registries.DeferredHolder;
-import net.neoforged.neoforge.registries.DeferredRegister;
+import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 
+/**
+ * Registers everything when the class is loaded; field order is registration
+ * order.
+ */
 public final class ModRegistry {
-
-    // ── Registers ──────────────────────────────────────────────────────────────
-
-    public static final DeferredRegister.Blocks BLOCKS = DeferredRegister
-            .createBlocks(EnchantmentLibraryMod.MOD_ID);
-    public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(EnchantmentLibraryMod.MOD_ID);
-    public static final DeferredRegister<BlockEntityType<?>> BLOCK_ENTITIES = DeferredRegister
-            .create(Registries.BLOCK_ENTITY_TYPE, EnchantmentLibraryMod.MOD_ID);
-    public static final DeferredRegister<MenuType<?>> MENUS = DeferredRegister.create(Registries.MENU,
-            EnchantmentLibraryMod.MOD_ID);
-    public static final DeferredRegister<CreativeModeTab> TABS = DeferredRegister.create(
-            Registries.CREATIVE_MODE_TAB,
-            EnchantmentLibraryMod.MOD_ID);
-    public static final DeferredRegister.DataComponents DATA_COMPONENTS = DeferredRegister
-            .createDataComponents(Registries.DATA_COMPONENT_TYPE, EnchantmentLibraryMod.MOD_ID);
-    public static final DeferredRegister<com.mojang.serialization.MapCodec<? extends net.minecraft.world.level.storage.loot.predicates.LootItemCondition>> LOOT_CONDITIONS = DeferredRegister
-            .create(Registries.LOOT_CONDITION_TYPE, EnchantmentLibraryMod.MOD_ID);
-
-    // ── Custom Loot Conditions ─────────────────────────────────────────────────
-
-    public static final DeferredHolder<com.mojang.serialization.MapCodec<? extends net.minecraft.world.level.storage.loot.predicates.LootItemCondition>, com.mojang.serialization.MapCodec<? extends net.minecraft.world.level.storage.loot.predicates.LootItemCondition>> PRESERVE_LIBRARY_DATA = LOOT_CONDITIONS
-            .register("preserve_library_data",
-                    () -> (com.mojang.serialization.MapCodec<? extends net.minecraft.world.level.storage.loot.predicates.LootItemCondition>) dev.sotnah.enchantmentlibrary.loot.PreserveLibraryDataCondition.CODEC);
 
     // ── Data Components ────────────────────────────────────────────────────────
 
-    public static final DeferredHolder<net.minecraft.core.component.DataComponentType<?>, net.minecraft.core.component.DataComponentType<LibraryData>> LIBRARY_DATA = DATA_COMPONENTS
-            .registerComponentType("library_data",
-                    builder -> builder.persistent(LibraryData.CODEC)
-                            .networkSynchronized(LibraryData.STREAM_CODEC));
+    public static final DataComponentType<LibraryData> LIBRARY_DATA = Registry.register(
+            BuiltInRegistries.DATA_COMPONENT_TYPE, EnchantmentLibraryMod.id("library_data"),
+            DataComponentType.<LibraryData>builder().persistent(LibraryData.CODEC)
+                    .networkSynchronized(LibraryData.STREAM_CODEC).build());
+
+    // ── Custom Loot Conditions ─────────────────────────────────────────────────
+
+    public static final MapCodec<? extends LootItemCondition> PRESERVE_LIBRARY_DATA = Registry.register(
+            BuiltInRegistries.LOOT_CONDITION_TYPE, EnchantmentLibraryMod.id("preserve_library_data"),
+            PreserveLibraryDataCondition.CODEC);
 
     // ── Blocks ─────────────────────────────────────────────────────────────────
 
-    public static final DeferredHolder<Block, EnchLibraryBlock> LIBRARY_TIER1 = BLOCKS.register("library_tier1",
-            registryName -> blockTier1(registryName));
-
-    public static final DeferredHolder<Block, EnchLibraryBlock> LIBRARY_TIER2 = BLOCKS.register("library_tier2",
-            registryName -> blockTier2(registryName));
-
-    public static final DeferredHolder<Block, EnchLibraryBlock> LIBRARY_TIER3 = BLOCKS.register("library_tier3",
-            registryName -> blockTier3(registryName));
+    public static final EnchLibraryBlock LIBRARY_TIER1 = block("library_tier1",
+            () -> ModRegistry.BLOCK_ENTITY_TIER1, EnchLibraryBlockEntity.Tier.TIER1);
+    public static final EnchLibraryBlock LIBRARY_TIER2 = block("library_tier2",
+            () -> ModRegistry.BLOCK_ENTITY_TIER2, EnchLibraryBlockEntity.Tier.TIER2);
+    public static final EnchLibraryBlock LIBRARY_TIER3 = block("library_tier3",
+            () -> ModRegistry.BLOCK_ENTITY_TIER3, EnchLibraryBlockEntity.Tier.TIER3);
 
     // ── Block Entities ─────────────────────────────────────────────────────────
 
-    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<EnchLibraryBlockEntity.Tier1Tile>> BLOCK_ENTITY_TIER1 = BLOCK_ENTITIES
-            .register("library_tier1", () -> new BlockEntityType<>(
-                    EnchLibraryBlockEntity.Tier1Tile::new, LIBRARY_TIER1.get()));
-
-    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<EnchLibraryBlockEntity.Tier2Tile>> BLOCK_ENTITY_TIER2 = BLOCK_ENTITIES
-            .register("library_tier2", () -> new BlockEntityType<>(
-                    EnchLibraryBlockEntity.Tier2Tile::new, LIBRARY_TIER2.get()));
-
-    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<EnchLibraryBlockEntity.Tier3Tile>> BLOCK_ENTITY_TIER3 = BLOCK_ENTITIES
-            .register("library_tier3", () -> new BlockEntityType<>(
-                    EnchLibraryBlockEntity.Tier3Tile::new, LIBRARY_TIER3.get()));
+    public static final BlockEntityType<EnchLibraryBlockEntity.Tier1Tile> BLOCK_ENTITY_TIER1 = blockEntity(
+            "library_tier1", EnchLibraryBlockEntity.Tier1Tile::new, LIBRARY_TIER1);
+    public static final BlockEntityType<EnchLibraryBlockEntity.Tier2Tile> BLOCK_ENTITY_TIER2 = blockEntity(
+            "library_tier2", EnchLibraryBlockEntity.Tier2Tile::new, LIBRARY_TIER2);
+    public static final BlockEntityType<EnchLibraryBlockEntity.Tier3Tile> BLOCK_ENTITY_TIER3 = blockEntity(
+            "library_tier3", EnchLibraryBlockEntity.Tier3Tile::new, LIBRARY_TIER3);
 
     // ── Items ──────────────────────────────────────────────────────────────────
 
-    public static final DeferredHolder<Item, BlockItem> ITEM_TIER1 = ITEMS.register("library_tier1",
-            registryName -> new BlockItem(LIBRARY_TIER1.get(),
-                    new Item.Properties().setId(ResourceKey.create(Registries.ITEM, registryName))) {
-                @Override
-                @SuppressWarnings("deprecation")
-                public void appendHoverText(net.minecraft.world.item.ItemStack stack,
-                        net.minecraft.world.item.Item.TooltipContext context,
-                        net.minecraft.world.item.component.TooltipDisplay display,
-                        java.util.function.Consumer<Component> tooltipComponents,
-                        net.minecraft.world.item.TooltipFlag tooltipFlag) {
-                    super.appendHoverText(stack, context, display, tooltipComponents, tooltipFlag);
-                    tooltipComponents.accept(Component.translatable("tooltip.enchlib.tier", 1)
-                            .withStyle(net.minecraft.ChatFormatting.GRAY));
-                    tooltipComponents.accept(Component
-                            .translatable("tooltip.enchlib.max_level",
-                                    dev.sotnah.enchantmentlibrary.Config
-                                            .getTierLimits(EnchLibraryBlockEntity.Tier.TIER1).maxLevel())
-                            .withStyle(net.minecraft.ChatFormatting.DARK_GREEN));
-                }
-            });
-
-    public static final DeferredHolder<Item, BlockItem> ITEM_TIER2 = ITEMS.register("library_tier2",
-            registryName -> new BlockItem(LIBRARY_TIER2.get(),
-                    new Item.Properties().setId(ResourceKey.create(Registries.ITEM, registryName))) {
-                @Override
-                @SuppressWarnings("deprecation")
-                public void appendHoverText(net.minecraft.world.item.ItemStack stack,
-                        net.minecraft.world.item.Item.TooltipContext context,
-                        net.minecraft.world.item.component.TooltipDisplay display,
-                        java.util.function.Consumer<Component> tooltipComponents,
-                        net.minecraft.world.item.TooltipFlag tooltipFlag) {
-                    super.appendHoverText(stack, context, display, tooltipComponents, tooltipFlag);
-                    tooltipComponents.accept(Component.translatable("tooltip.enchlib.tier", 2)
-                            .withStyle(net.minecraft.ChatFormatting.GRAY));
-                    tooltipComponents.accept(Component
-                            .translatable("tooltip.enchlib.max_level",
-                                    dev.sotnah.enchantmentlibrary.Config
-                                            .getTierLimits(EnchLibraryBlockEntity.Tier.TIER2).maxLevel())
-                            .withStyle(net.minecraft.ChatFormatting.DARK_GREEN));
-                }
-            });
-
-    public static final DeferredHolder<Item, BlockItem> ITEM_TIER3 = ITEMS.register("library_tier3",
-            registryName -> new BlockItem(LIBRARY_TIER3.get(),
-                    new Item.Properties().setId(ResourceKey.create(Registries.ITEM, registryName))) {
-                @Override
-                @SuppressWarnings("deprecation")
-                public void appendHoverText(net.minecraft.world.item.ItemStack stack,
-                        net.minecraft.world.item.Item.TooltipContext context,
-                        net.minecraft.world.item.component.TooltipDisplay display,
-                        java.util.function.Consumer<Component> tooltipComponents,
-                        net.minecraft.world.item.TooltipFlag tooltipFlag) {
-                    super.appendHoverText(stack, context, display, tooltipComponents, tooltipFlag);
-                    tooltipComponents.accept(Component.translatable("tooltip.enchlib.tier", 3)
-                            .withStyle(net.minecraft.ChatFormatting.GRAY));
-                    tooltipComponents.accept(Component
-                            .translatable("tooltip.enchlib.max_level",
-                                    dev.sotnah.enchantmentlibrary.Config
-                                            .getTierLimits(EnchLibraryBlockEntity.Tier.TIER3).maxLevel())
-                            .withStyle(net.minecraft.ChatFormatting.DARK_GREEN));
-                }
-            });
+    public static final BlockItem ITEM_TIER1 = blockItem("library_tier1", LIBRARY_TIER1);
+    public static final BlockItem ITEM_TIER2 = blockItem("library_tier2", LIBRARY_TIER2);
+    public static final BlockItem ITEM_TIER3 = blockItem("library_tier3", LIBRARY_TIER3);
 
     // ── Menu ───────────────────────────────────────────────────────────────────
 
-    public static final DeferredHolder<MenuType<?>, MenuType<EnchLibraryMenu>> LIBRARY_MENU = MENUS.register(
-            "library",
-            () -> IMenuTypeExtension.create(EnchLibraryMenu::new));
+    public static final MenuType<EnchLibraryMenu> LIBRARY_MENU = Registry.register(BuiltInRegistries.MENU,
+            EnchantmentLibraryMod.id("library"),
+            new ExtendedMenuType<>(EnchLibraryMenu::new, BlockPos.STREAM_CODEC));
 
     // ── Creative Tab ───────────────────────────────────────────────────────────
 
-    public static final DeferredHolder<CreativeModeTab, CreativeModeTab> TAB = TABS.register("enchantmentlibrary",
-            () -> CreativeModeTab.builder()
+    public static final CreativeModeTab TAB = Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB,
+            EnchantmentLibraryMod.id("enchantmentlibrary"), FabricCreativeModeTab.builder()
                     .title(Component.translatable("itemGroup.enchantmentlibrary"))
-                    .icon(() -> ITEM_TIER1.get().getDefaultInstance())
+                    .icon(ITEM_TIER1::getDefaultInstance)
                     .displayItems((params, output) -> {
-                        output.accept(ITEM_TIER1.get());
-                        output.accept(ITEM_TIER2.get());
-                        output.accept(ITEM_TIER3.get());
+                        output.accept(ITEM_TIER1);
+                        output.accept(ITEM_TIER2);
+                        output.accept(ITEM_TIER3);
                     })
                     .build());
 
     // ── Registration ───────────────────────────────────────────────────────────
 
-    public static void register(@Nonnull IEventBus bus) {
-        DATA_COMPONENTS.register(bus);
-        LOOT_CONDITIONS.register(bus);
-        BLOCKS.register(bus);
-        ITEMS.register(bus);
-        BLOCK_ENTITIES.register(bus);
-        MENUS.register(bus);
-        TABS.register(bus);
+    /** Loads this class, which registers the content above. */
+    public static void register() {
+        ItemStorage.SIDED.registerForBlockEntity((be, side) -> be.getItemStorage(), BLOCK_ENTITY_TIER1);
+        ItemStorage.SIDED.registerForBlockEntity((be, side) -> be.getItemStorage(), BLOCK_ENTITY_TIER2);
+        ItemStorage.SIDED.registerForBlockEntity((be, side) -> be.getItemStorage(), BLOCK_ENTITY_TIER3);
     }
 
-    // ── Helpers (avoid forward-reference in field initializers, JLS §8.3.3) ──
-    @SuppressWarnings("null")
-    private static EnchLibraryBlock blockTier1(net.minecraft.resources.Identifier registryName) {
-        return new EnchLibraryBlock(ResourceKey.create(Registries.BLOCK, registryName),
-                () -> BLOCK_ENTITY_TIER1.get(),
-                EnchLibraryBlockEntity.Tier.TIER1.defaultMaxLevel);
+    public static ResourceKey<Block> blockKey(String name) {
+        return ResourceKey.create(Registries.BLOCK, EnchantmentLibraryMod.id(name));
     }
 
-    @SuppressWarnings("null")
-    private static EnchLibraryBlock blockTier2(net.minecraft.resources.Identifier registryName) {
-        return new EnchLibraryBlock(ResourceKey.create(Registries.BLOCK, registryName),
-                () -> BLOCK_ENTITY_TIER2.get(),
-                EnchLibraryBlockEntity.Tier.TIER2.defaultMaxLevel);
+    private static EnchLibraryBlock block(String name,
+            Supplier<BlockEntityType<? extends EnchLibraryBlockEntity>> blockEntityType,
+            EnchLibraryBlockEntity.Tier tier) {
+        ResourceKey<Block> key = blockKey(name);
+        return Registry.register(BuiltInRegistries.BLOCK, key,
+                new EnchLibraryBlock(key, blockEntityType, tier.defaultMaxLevel));
     }
 
-    @SuppressWarnings("null")
-    private static EnchLibraryBlock blockTier3(net.minecraft.resources.Identifier registryName) {
-        return new EnchLibraryBlock(ResourceKey.create(Registries.BLOCK, registryName),
-                () -> BLOCK_ENTITY_TIER3.get(),
-                EnchLibraryBlockEntity.Tier.TIER3.defaultMaxLevel);
+    private static <T extends EnchLibraryBlockEntity> BlockEntityType<T> blockEntity(String name,
+            FabricBlockEntityTypeBuilder.Factory<T> factory, Block block) {
+        return Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, EnchantmentLibraryMod.id(name),
+                FabricBlockEntityTypeBuilder.<T>create(factory, block).build());
+    }
+
+    private static BlockItem blockItem(String name, EnchLibraryBlock block) {
+        ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, EnchantmentLibraryMod.id(name));
+        return Registry.register(BuiltInRegistries.ITEM, key,
+                new LibraryBlockItem(block, new Item.Properties().setId(key)));
     }
 
     private ModRegistry() {

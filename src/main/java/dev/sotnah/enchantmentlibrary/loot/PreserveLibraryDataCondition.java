@@ -19,7 +19,7 @@ public class PreserveLibraryDataCondition implements LootItemCondition {
 
     @Override
     public MapCodec<? extends LootItemCondition> codec() {
-        return ModRegistry.PRESERVE_LIBRARY_DATA.get();
+        return ModRegistry.PRESERVE_LIBRARY_DATA;
     }
 
     @Override

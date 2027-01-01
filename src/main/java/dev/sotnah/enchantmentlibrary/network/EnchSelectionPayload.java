@@ -1,6 +1,8 @@
 package dev.sotnah.enchantmentlibrary.network;
 
 import dev.sotnah.enchantmentlibrary.EnchantmentLibraryMod;
+import dev.sotnah.enchantmentlibrary.block.EnchLibraryMenu;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
@@ -26,11 +28,10 @@ public record EnchSelectionPayload(Identifier enchantmentId, boolean shift, bool
         return TYPE;
     }
 
-    public void handleData(final net.neoforged.neoforge.network.handling.IPayloadContext context) {
-        context.enqueueWork(() -> {
-            if (context.player().containerMenu instanceof dev.sotnah.enchantmentlibrary.block.EnchLibraryMenu menu) {
-                menu.handleEnchantmentSelection(this.enchantmentId(), this.shift(), this.ctrl());
-            }
-        });
+    /** Runs on the server thread. */
+    public void handle(ServerPlayNetworking.Context context) {
+        if (context.player().containerMenu instanceof EnchLibraryMenu menu) {
+            menu.handleEnchantmentSelection(this.enchantmentId(), this.shift(), this.ctrl());
+        }
     }
 }

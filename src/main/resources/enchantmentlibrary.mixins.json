@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "package": "dev.sotnah.enchantmentlibrary.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": ["ItemStackMixin"],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
