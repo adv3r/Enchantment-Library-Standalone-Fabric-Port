@@ -1,76 +1,67 @@
 plugins {
-    id 'java-library'
+    id 'net.fabricmc.fabric-loom' version "${loom_version}"
     id 'maven-publish'
-    id 'net.neoforged.moddev' version '2.0.80'
 }
 
 base {
-    archivesName = "${modid}-${mcVersion}"
-}
-
-java.toolchain.languageVersion = JavaLanguageVersion.of(project.properties.javaVersion)
-
-neoForge {
-    version = project.properties.forgeVersion
-
-    parchment {
-        def split = "${parchmentVersion}".split('-')
-        minecraftVersion = split[1]
-        mappingsVersion = split[0]
-    }
-
-    mods {
-        create("${modid}") {
-            sourceSet project.sourceSets.main
-        }
-    }
-
-    runs {
-        configureEach {
-            logLevel = org.slf4j.event.Level.DEBUG
-        }
-
-        client {
-            client()
-            ideName = "${project.name} - Client"
-        }
-
-        server {
-            server()
-            programArgument '--nogui'
-            ideName = "${project.name} - Server"
-        }
-    }
+    archivesName = "${modid}-fabric-${minecraft_version}"
 }
 
 repositories {
-    mavenLocal()
+    maven {
+        name = 'Fuzs Mod Resources'
+        url = 'https://raw.githubusercontent.com/Fuzss/modresources/main/maven/'
+        content {
+            includeGroupByRegex 'fuzs\\..*'
+        }
+    }
+}
+
+loom {
+    mods {
+        "${modid}" {
+            sourceSet sourceSets.main
+        }
+    }
+}
+
+fabricApi {
+    configureTests {
+        createSourceSet = true
+        modId = "${modid}-gametest"
+        enableGameTests = true
+        enableClientGameTests = true
+        // Needed by the dedicated server test; pass -PacceptEula to accept https://aka.ms/MinecraftEULA
+        eula = project.hasProperty('acceptEula')
+    }
 }
 
 dependencies {
-    // No external dependencies
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+    implementation "fuzs.forgeconfigapiport:forgeconfigapiport-fabric:${forge_config_api_port_version}"
 }
 
-tasks.named('processResources', ProcessResources).configure {
-    var replaceProperties = [version: version]
-    inputs.properties replaceProperties
-    filesMatching('META-INF/neoforge.mods.toml') {
-        expand replaceProperties
+processResources {
+    def props = [version: project.version, minecraft_version: minecraft_version]
+    inputs.properties props
+    filesMatching('fabric.mod.json') {
+        expand props
     }
 }
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+    options.release = 25
 }
 
-tasks.named('jar', Jar).configure {
-    manifest {
-        attributes([
-            "Specification-Title"     : project.modName,
-            "Specification-Version"   : project.version,
-            "Implementation-Title"    : project.modName,
-            "Implementation-Version"  : project.version,
-            "Implementation-Timestamp": new Date().format("yyyy-MM-dd'T'HH:mm:ssZ")
-        ])
-    }
+java {
+    withSourcesJar()
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
+}
+
+jar {
+    from('LICENSE.txt')
 }

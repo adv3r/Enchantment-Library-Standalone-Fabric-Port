@@ -4,36 +4,38 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
-import javax.annotation.Nonnull;
-import javax.annotation.Nullable;
+import org.jspecify.annotations.Nullable;
 
 import dev.sotnah.enchantmentlibrary.Config;
 import dev.sotnah.enchantmentlibrary.PlayerXpHelper;
 import dev.sotnah.enchantmentlibrary.EnchantmentLibraryMod;
 import dev.sotnah.enchantmentlibrary.block.EnchLibraryBlockEntity;
 import dev.sotnah.enchantmentlibrary.block.EnchLibraryMenu;
+import dev.sotnah.enchantmentlibrary.network.EnchSelectionPayload;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.item.v1.EnchantingContext;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.Holder;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.tags.EnchantmentTags;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import java.util.Optional;
 
 public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> {
 
-    private static final ResourceLocation TEXTURE = ResourceLocation.fromNamespaceAndPath(EnchantmentLibraryMod.MOD_ID,
+    private static final Identifier TEXTURE = Identifier.fromNamespaceAndPath(EnchantmentLibraryMod.MOD_ID,
             "textures/gui/library.png");
     private static final int MAX_ENTRIES = 5;
     private static final int ENTRY_WIDTH = 113;
@@ -42,8 +44,8 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
     private static final float SCROLLBAR_RANGE = 90F;
     private static final int SCROLLBAR_DRAG_HEIGHT = 103;
     private static final int PROGRESS_BAR_WIDTH = 85;
-    private static final int ENCH_NAME_COLOR = 0xFFFFFF;
-    private static final int FILTER_TEXT_COLOR = 0xFFFFFF;
+    private static final int ENCH_NAME_COLOR = 0xFFFFFFFF;
+    private static final int FILTER_TEXT_COLOR = 0xFFFFFFFF;
     private static final int RETURN_BTN_X = 143;
     private static final int RETURN_BTN_Y = 116;
     private static final int RETURN_BTN_W = 13;
@@ -71,14 +73,25 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
     private float scrollOffs = 0;
     private boolean scrolling = false;
     private int startIndex = 0;
-    private int lastKnownPointCount = -1;
 
-    public EnchLibraryScreen(@Nonnull EnchLibraryMenu menu, @Nonnull Inventory inv, @Nonnull Component title) {
-        super(menu, inv, title);
-        this.imageWidth = 176;
-        this.imageHeight = 230;
+    public EnchLibraryScreen(EnchLibraryMenu menu, Inventory inv, Component title) {
+        super(menu, inv, title, 176, 230);
         this.inventoryLabelY = this.imageHeight - 94;
         menu.setNotifier(this::containerChanged);
+    }
+
+    private static boolean hasShiftDownA() {
+        com.mojang.blaze3d.platform.Window window = net.minecraft.client.Minecraft.getInstance().getWindow();
+        return com.mojang.blaze3d.platform.InputConstants.isKeyDown(window, org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT_SHIFT) ||
+                com.mojang.blaze3d.platform.InputConstants.isKeyDown(window, org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT_SHIFT);
+    }
+
+    private static boolean hasControlDownA() {
+        com.mojang.blaze3d.platform.Window window = net.minecraft.client.Minecraft.getInstance().getWindow();
+        return com.mojang.blaze3d.platform.InputConstants.isKeyDown(window, org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT_CONTROL)
+                ||
+                com.mojang.blaze3d.platform.InputConstants.isKeyDown(window,
+                        org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT_CONTROL);
     }
 
     private boolean isOverReturnButton(double mouseX, double mouseY) {
@@ -92,15 +105,13 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
                 && mouseY < this.topPos + DISENCHANT_BTN_Y + DISENCHANT_BTN_H;
     }
 
-    private void renderButtonHighlight(GuiGraphics gfx, int x, int y, int width, int height) {
-        gfx.pose().pushPose();
-        gfx.pose().translate(0, 0, 100);
+    private void renderButtonHighlight(GuiGraphicsExtractor gfx, int x, int y, int width, int height) {
+        org.joml.Matrix3x2fStack pose = gfx.pose();
+        pose.pushMatrix();
         gfx.fill(x, y, x + width, y + height, 0x80FFFFFF);
-        gfx.pose().popPose();
+        pose.popMatrix();
     }
 
-    // Suppressed: vanilla EditBox, font, Component factories lack @Nonnull
-    @SuppressWarnings("null")
     @Override
     protected void init() {
         super.init();
@@ -115,63 +126,75 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
         this.containerChanged();
     }
 
+    // Track tile state to detect server→client updates delivered via
+    // handleUpdateTag
+    private int lastKnownPointCount = -1;
+
     @Override
-    public void containerTick() {
+    protected void containerTick() {
         super.containerTick();
+        // Refresh the enchantment list whenever the tile's data changes on the client.
+        // handleUpdateTag() on the BlockEntity updates the points map; we detect that
+        // here.
         EnchLibraryBlockEntity tile = this.menu.getTile();
-        if (tile != null) {
-            Object2LongMap<Holder<Enchantment>> points = tile.getPoints();
-            int currentCount = points.size();
-            long currentSum = 0;
-            for (long v : points.values()) {
-                currentSum += v;
-            }
-            int signature = currentCount * 31 + (int) (currentSum ^ (currentSum >>> 32));
-            if (this.lastKnownPointCount != signature) {
-                this.lastKnownPointCount = signature;
-                this.containerChanged();
-            }
+        int currentCount = tile != null ? tile.getPoints().size() : 0;
+        // Also track sum of points to detect value changes, not just count changes
+        long currentSum = tile != null ? tile.getPoints().values().longStream().sum() : 0L;
+        int signature = currentCount * 31 + (int) (currentSum ^ (currentSum >>> 32));
+        if (signature != this.lastKnownPointCount) {
+            this.lastKnownPointCount = signature;
+            this.containerChanged();
         }
     }
 
     @Override
-    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (this.filter.isFocused() && keyCode != 256) {
-            this.filter.keyPressed(keyCode, scanCode, modifiers);
+    public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
+        if (this.filter.isFocused() && event.key() != 256) {
+            this.filter.keyPressed(event);
             return true;
         }
-        return super.keyPressed(keyCode, scanCode, modifiers);
+        return super.keyPressed(event);
     }
 
     @Override
-    public void render(@Nonnull GuiGraphics gfx, int mouseX, int mouseY, float partialTick) {
-        super.render(gfx, mouseX, mouseY, partialTick);
+    public void extractBackground(net.minecraft.client.gui.GuiGraphicsExtractor gfx, int mouseX, int mouseY,
+            float partialTick) {
+        this.extractTransparentBackground(gfx);
+        // Draw the background texture HERE so slots and items render on top of it.
+        gfx.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, TEXTURE, this.leftPos, this.topPos, 0f, 0f,
+                this.imageWidth, this.imageHeight, 307, 256);
+    }
 
-        // Render highlight for the return button correctly sized (13x13)
+    @Override
+    public void extractRenderState(net.minecraft.client.gui.GuiGraphicsExtractor gfx, int mouseX, int mouseY,
+            float partialTick) {
+        super.extractRenderState(gfx, mouseX, mouseY, partialTick);
+
+        this.handleCustomTooltips(gfx, mouseX, mouseY);
+    }
+
+    @Override
+    public void extractContents(net.minecraft.client.gui.GuiGraphicsExtractor gfx, int mouseX, int mouseY,
+            float partialTick) {
+        // CRITICAL: super call renders all slots and items (player inventory, hotbar,
+        // etc.)
+        super.extractContents(gfx, mouseX, mouseY, partialTick);
+
+        // Button Highlights
         if (isOverReturnButton(mouseX, mouseY)) {
             renderButtonHighlight(gfx, this.leftPos + RETURN_BTN_X, this.topPos + RETURN_BTN_Y, RETURN_BTN_W,
                     RETURN_BTN_H);
         }
-
         if (isOverDisenchantButton(mouseX, mouseY)) {
             renderButtonHighlight(gfx, this.leftPos + DISENCHANT_BTN_X, this.topPos + DISENCHANT_BTN_Y,
                     DISENCHANT_BTN_W, DISENCHANT_BTN_H);
         }
 
-        this.renderTooltip(gfx, mouseX, mouseY);
-    }
-
-    @Override
-    // Suppressed: vanilla TEXTURE ResourceLocation and GuiGraphics.blit lack
-    // @Nonnull
-    @SuppressWarnings("null")
-    protected void renderBg(@Nonnull GuiGraphics gfx, float partialTick, int mouseX, int mouseY) {
-        gfx.blit(TEXTURE, this.leftPos, this.topPos, 0f, 0f, this.imageWidth, this.imageHeight, 307, 256);
-
         // Scrollbar
         int scrollbarPos = (int) (SCROLLBAR_RANGE * this.scrollOffs);
         boolean isScrollBarActive = this.data.size() > MAX_ENTRIES;
-        gfx.blit(TEXTURE, this.leftPos + SCROLLBAR_X_OFFSET, this.topPos + SCROLLBAR_TOP_OFFSET + scrollbarPos, 303f,
+        gfx.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, TEXTURE, this.leftPos + SCROLLBAR_X_OFFSET,
+                this.topPos + SCROLLBAR_TOP_OFFSET + scrollbarPos, 303f,
                 40f + (isScrollBarActive ? 0 : 12),
                 4, 12, 307, 256);
 
@@ -184,26 +207,26 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
         }
     }
 
-    // Suppressed: vanilla TEXTURE ResourceLocation, Enchantment.getFullname, Font
-    // and Component lack @Nonnull
-    @SuppressWarnings("null")
-    private void renderEntry(@Nonnull GuiGraphics gfx, @Nonnull LibrarySlot slot, int x, int y, int mouseX,
+    private void renderEntry(net.minecraft.client.gui.GuiGraphicsExtractor gfx, LibrarySlot slot,
+            int x, int y, int mouseX,
             int mouseY) {
         LibrarySlot hovered = this.getHoveredSlot(mouseX, mouseY);
 
         // Background
-        gfx.blit(TEXTURE, x, y, 194f, slot == hovered ? ENTRY_HEIGHT : 0f, ENTRY_WIDTH, ENTRY_HEIGHT, 307, 256);
+        gfx.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, TEXTURE, x, y, 194f,
+                slot == hovered ? ENTRY_HEIGHT : 0f, ENTRY_WIDTH, ENTRY_HEIGHT, 307, 256);
 
         // Enchantment name (scaled to fit, cached in LibrarySlot)
         Component name = slot.displayName();
         int nameWidth = this.font.width(name);
         float scale = nameWidth > ENTRY_WIDTH - 4 ? (ENTRY_WIDTH - 4f) / nameWidth : 1.0F;
 
-        gfx.pose().pushPose();
-        gfx.pose().translate(x + 2, y + 2, 0);
-        gfx.pose().scale(scale, scale, 1.0F);
-        gfx.drawString(this.font, name, 0, 0, ENCH_NAME_COLOR, true);
-        gfx.pose().popPose();
+        org.joml.Matrix3x2fStack pose = gfx.pose();
+        pose.pushMatrix();
+        pose.translate(x + 2, y + 2);
+        pose.scale(scale, scale);
+        gfx.text(this.font, name, 0, 0, ENCH_NAME_COLOR, true);
+        pose.popMatrix();
 
         // Points progress bar — texture strip at UV (197, 42) in library.png, up to 85
         // px wide
@@ -213,23 +236,20 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
                 : 0;
         barPixels = Mth.clamp(barPixels, 0, PROGRESS_BAR_WIDTH);
         if (barPixels > 0) {
-            gfx.blit(TEXTURE, x + 3, y + 14, 197f, 42f, barPixels, 3, 307, 256);
+            gfx.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, TEXTURE, x + 3, y + 14, 197f, 42f,
+                    barPixels, 3, 307, 256);
         }
     }
 
-    @Override
-    // Suppressed: vanilla renderTooltip, Enchantment.getFullname, Component, font
-    // lack @Nonnull
-    @SuppressWarnings("null")
-    protected void renderTooltip(@Nonnull GuiGraphics gfx, int mouseX, int mouseY) {
-        super.renderTooltip(gfx, mouseX, mouseY);
+    protected void handleCustomTooltips(net.minecraft.client.gui.GuiGraphicsExtractor gfx, int mouseX,
+            int mouseY) {
 
         // Return button tooltip check
         if (isOverReturnButton(mouseX, mouseY)) {
             List<Component> tooltip = new ArrayList<>();
             tooltip.add(Component.translatable("tooltip.enchlib.return_book"));
 
-            if (Screen.hasShiftDown()) {
+            if (hasShiftDownA()) {
                 tooltip.add(Component.translatable("tooltip.enchlib.return_book_desc",
                         Component.translatable("tooltip.enchlib.output_slot_name")
                                 .withStyle(s -> s.withColor(0xFFAA00))));
@@ -237,7 +257,7 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
                 tooltip.add(Component.translatable("tooltip.enchlib.shift_info").withStyle(ChatFormatting.GRAY));
             }
 
-            boolean requireXp2 = Config.requireXpForExtraction.get();
+            boolean requireXp2 = Config.requireXpForExtraction();
             boolean isCreative2 = this.minecraft != null && this.minecraft.player != null
                     && this.minecraft.player.isCreative();
             if (requireXp2 && !isCreative2) {
@@ -263,7 +283,7 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
                 }
             }
 
-            gfx.renderTooltip(this.font, tooltip, Optional.empty(), mouseX, mouseY);
+            gfx.setTooltipForNextFrame(this.font, tooltip, Optional.empty(), mouseX, mouseY);
             return; // We return here to avoid overlapping tooltips.
         }
 
@@ -271,19 +291,19 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
         if (isOverDisenchantButton(mouseX, mouseY)) {
             List<Component> tooltip = new ArrayList<>();
             tooltip.add(Component.translatable("tooltip.enchlib.disenchant"));
-            boolean disenchantEnabled = Config.enableDisenchantButton.get();
+            boolean disenchantEnabled = Config.enableDisenchantButton();
             if (!disenchantEnabled) {
                 tooltip.add(Component.literal("§c§lDisabled from config."));
             }
 
-            if (Screen.hasShiftDown()) {
+            if (hasShiftDownA()) {
                 Component filterWord = Component.literal("FILTER").withStyle(ChatFormatting.GRAY);
                 tooltip.add(Component.translatable("tooltip.enchlib.disenchant_desc", filterWord));
             } else {
                 tooltip.add(Component.translatable("tooltip.enchlib.shift_info").withStyle(ChatFormatting.GRAY));
             }
 
-            gfx.renderTooltip(this.font, tooltip, Optional.empty(), mouseX, mouseY);
+            gfx.setTooltipForNextFrame(this.font, tooltip, Optional.empty(), mouseX, mouseY);
             return;
         }
 
@@ -303,9 +323,9 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
                     .append(levelComponent(hovered.maxLevel).withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD));
             tooltip.add(styledTitle);
 
-            if (net.neoforged.fml.ModList.get().isLoaded("enchdesc")) {
+            if (FabricLoader.getInstance().isModLoaded("enchdesc")) {
                 hovered.ench.unwrapKey().ifPresent(key -> {
-                    ResourceLocation loc = key.location();
+                    Identifier loc = key.identifier();
                     String descKey = "enchantment." + loc.getNamespace() + "." + loc.getPath() + ".desc";
                     if (net.minecraft.client.resources.language.I18n.exists(descKey)) {
                         ChatFormatting descColor = isCurse ? ChatFormatting.DARK_RED : ChatFormatting.BLUE;
@@ -330,9 +350,9 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
             int currentLevel = output.isEmpty() ? 0
                     : EnchantmentHelper.getEnchantmentsForCrafting(output).getLevel(hovered.ench);
 
-            boolean ctrl = Screen.hasControlDown();
-            boolean shift = Screen.hasShiftDown();
-            boolean requireXp = Config.requireXpForExtraction.get();
+            boolean ctrl = hasControlDownA();
+            boolean shift = hasShiftDownA();
+            boolean requireXp = Config.requireXpForExtraction();
             boolean isCreative = this.minecraft != null && this.minecraft.player != null
                     && this.minecraft.player.isCreative();
             int playerXp = (this.minecraft != null && this.minecraft.player != null)
@@ -348,7 +368,7 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
                             - PlayerXpHelper.getCost(nextLevel);
 
                     if (shift) {
-                        MutableComponent removeLine = Component.literal("Removing: ").withStyle(ChatFormatting.GOLD)
+                        MutableComponent removeLine = Component.literal("Refunding: ").withStyle(ChatFormatting.GOLD)
                                 .append(Component.literal("Total").withStyle(ChatFormatting.GREEN))
                                 .append(Component.literal(" / ").withStyle(ChatFormatting.DARK_GRAY))
                                 .append(Component.literal(format(refundAmount) + " Pts")
@@ -445,31 +465,31 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
                 }
             }
 
-            gfx.renderTooltip(this.font, tooltip, Optional.empty(), mouseX, mouseY);
+            gfx.setTooltipForNextFrame(this.font, tooltip, Optional.empty(), mouseX, mouseY);
         }
     }
 
     @Override
-    // Suppressed: vanilla Registries.ENCHANTMENT, SimpleSoundInstance, SoundEvents
-    // lack @Nonnull
-    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+    public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean handled) {
+        double mouseX = event.x();
+        double mouseY = event.y();
+        int button = event.button();
         this.scrolling = false;
 
         if (this.handleReturnButtonClick(mouseX, mouseY))
             return true;
         if (this.handleDisenchantButtonClick(mouseX, mouseY))
             return true;
-        if (this.handleScrollbarClick(mouseX, mouseY, button))
+        if (this.handleScrollbarClick(event))
             return true;
         if (this.handleEnchantmentSlotClick(mouseX, mouseY))
             return true;
         if (this.handleFilterRightClick(mouseX, mouseY, button))
             return true;
 
-        return super.mouseClicked(mouseX, mouseY, button);
+        return super.mouseClicked(event, handled);
     }
 
-    @SuppressWarnings("null")
     private boolean handleReturnButtonClick(double mouseX, double mouseY) {
         if (isOverReturnButton(mouseX, mouseY)) {
             if (this.minecraft != null && this.minecraft.gameMode != null) {
@@ -485,10 +505,9 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
         return false;
     }
 
-    @SuppressWarnings("null")
     private boolean handleDisenchantButtonClick(double mouseX, double mouseY) {
         if (isOverDisenchantButton(mouseX, mouseY)) {
-            if (!dev.sotnah.enchantmentlibrary.Config.enableDisenchantButton.get()) {
+            if (!dev.sotnah.enchantmentlibrary.Config.enableDisenchantButton()) {
                 return true;
             }
             if (this.minecraft != null && this.minecraft.gameMode != null) {
@@ -505,28 +524,27 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
         return false;
     }
 
-    private boolean handleScrollbarClick(double mouseX, double mouseY, int button) {
+    private boolean handleScrollbarClick(net.minecraft.client.input.MouseButtonEvent event) {
+        double mouseX = event.x();
+        double mouseY = event.y();
         if (mouseX >= this.leftPos + 14 && mouseX < this.leftPos + 18 && mouseY >= this.topPos + 29
                 && mouseY < this.topPos + 132) {
             this.scrolling = this.data.size() > MAX_ENTRIES;
-            this.mouseDragged(mouseX, mouseY, button, 0, 0);
+            this.mouseDragged(event, 0, 0);
             return true;
         }
         return false;
     }
 
-    @SuppressWarnings("null")
     private boolean handleEnchantmentSlotClick(double mouseX, double mouseY) {
         LibrarySlot libSlot = this.getHoveredSlot((int) mouseX, (int) mouseY);
         if (libSlot != null) {
             if (this.minecraft != null && this.minecraft.level != null && this.minecraft.gameMode != null) {
-                var registry = this.minecraft.level.registryAccess().registryOrThrow(Registries.ENCHANTMENT);
-                ResourceLocation enchId = registry.getKey(libSlot.ench.value());
-                if (enchId != null) {
-                    boolean shift = Screen.hasShiftDown();
-                    boolean ctrl = Screen.hasControlDown();
-                    net.neoforged.neoforge.network.PacketDistributor.sendToServer(new dev.sotnah.enchantmentlibrary.network.EnchSelectionPayload(enchId, shift, ctrl));
-                }
+                libSlot.ench.unwrapKey().ifPresent(key -> {
+                    boolean shift = hasShiftDownA();
+                    boolean ctrl = hasControlDownA();
+                    ClientPlayNetworking.send(new EnchSelectionPayload(key.identifier(), shift, ctrl));
+                });
                 if (this.minecraft.getSoundManager() != null) {
                     this.minecraft.getSoundManager().play(
                             net.minecraft.client.resources.sounds.SimpleSoundInstance.forUI(
@@ -547,7 +565,8 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
     }
 
     @Override
-    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+    public boolean mouseDragged(net.minecraft.client.input.MouseButtonEvent event, double dragX, double dragY) {
+        double mouseY = event.y();
         if (this.scrolling && this.data.size() > MAX_ENTRIES) {
             int barTop = this.topPos + SCROLLBAR_TOP_OFFSET;
             int barBot = barTop + SCROLLBAR_DRAG_HEIGHT;
@@ -556,13 +575,13 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
             this.startIndex = (int) (this.scrollOffs * (this.data.size() - MAX_ENTRIES) + 0.5D);
             return true;
         }
-        return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+        return super.mouseDragged(event, dragX, dragY);
     }
 
     @Override
-    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+    public boolean mouseReleased(net.minecraft.client.input.MouseButtonEvent event) {
         this.scrolling = false;
-        return super.mouseReleased(mouseX, mouseY, button);
+        return super.mouseReleased(event);
     }
 
     @Override
@@ -578,8 +597,6 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
 
     // ── Data Refresh ───────────────────────────────────────────────────────────
 
-    // Suppressed: vanilla Enchantment, registry, and filter accessors lack @Nonnull
-    @SuppressWarnings("null")
     private void containerChanged() {
         this.data.clear();
 
@@ -596,7 +613,8 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
                 continue;
 
             // Item filter
-            if (!filterItem.isEmpty() && !filterItem.supportsEnchantment(ench))
+            if (!filterItem.isEmpty() && !filterItem.is(Items.ENCHANTED_BOOK)
+                    && !filterItem.canBeEnchantedWith(ench, EnchantingContext.ACCEPTABLE))
                 continue;
 
             int maxLvl = this.menu.getMaxLevel(ench);
@@ -655,8 +673,6 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
      * Converts a positive integer to Roman numeral string.
      * Returns plain decimal string for values beyond 10000.
      */
-    @Nonnull
-    @SuppressWarnings("null")
     private static String toRoman(int number) {
         if (number <= 0 || number > 10_000)
             return String.valueOf(number);
@@ -681,7 +697,7 @@ public class EnchLibraryScreen extends AbstractContainerScreen<EnchLibraryMenu> 
     }
 
     @Override
-    protected void renderLabels(@Nonnull GuiGraphics gfx, int mouseX, int mouseY) {
+    protected void extractLabels(net.minecraft.client.gui.GuiGraphicsExtractor gfx, int mouseX, int mouseY) {
         // suppress vanilla container title + "Inventory" label
     }
 

@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "enchantmentlibrary",
+  "version": "${version}",
+  "name": "Enchantment Library Standalone",
+  "description": "A standalone Enchantment Library block that stores and extracts enchantments.",
+  "authors": ["Sotnah"],
+  "contact": {
+    "homepage": "https://github.com/adv3r/Enchantment-Library-Standalone-Fabric-Port",
+    "sources": "https://github.com/adv3r/Enchantment-Library-Standalone-Fabric-Port",
+    "issues": "https://github.com/adv3r/Enchantment-Library-Standalone-Fabric-Port/issues"
+  },
+  "license": "MIT",
+  "icon": "assets/enchantmentlibrary/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["dev.sotnah.enchantmentlibrary.EnchantmentLibraryMod"],
+    "client": ["dev.sotnah.enchantmentlibrary.client.EnchantmentLibraryClient"]
+  },
+  "mixins": ["enchantmentlibrary.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.19.0",
+    "minecraft": "~${minecraft_version}",
+    "java": ">=25",
+    "fabric-api": "*",
+    "forgeconfigapiport": ">=26.1"
+  },
+  "suggests": {
+    "enchdesc": "*"
+  }
+}
